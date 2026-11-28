@@ -7,15 +7,36 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Pick newest project zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP=$(git log -1 -z --name-only --pretty=format: -- 'lajvard-android*.zip' \
+                | tr '\0' '\n' | grep -m1 '\.zip$' || true)
+          if [ -z "${ZIP:-}" ] || [ ! -f "$ZIP" ]; then ZIP="lajvard-android.zip"; fi
+          echo "selected zip: $ZIP"
+          test -f "$ZIP" || { echo "no project zip found"; exit 1; }
+          echo "PROJECT_ZIP=$ZIP" >> "$GITHUB_ENV"
+
       - name: Unpack project
         shell: bash
         run: |
-          unzip -q lajvard-android.zip -d _src
+          set -euo pipefail
+          unzip -q "$PROJECT_ZIP" -d _src
           cp -r _src/lajvard-android/. .
+          test -f app/build.gradle || { echo "bad zip structure"; exit 1; }
+          BID=$(grep -o 'BUILD_ID = "[^"]*"' app/src/main/assets/index.html | head -1 || true)
+          echo "::notice title=Building::$PROJECT_ZIP - $BID"
+          echo "$BID"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - name: Reuse or create signing key
         shell: bash
         run: |
@@ -28,15 +49,19 @@ jobs:
             git config user.email "actions@github.com"
             git add -f keystore.jks
             git commit -m "signing key" || true
-            git push origin HEAD:main || true
+            git push origin HEAD:${GITHUB_REF_NAME} || true
           fi
-    
+          keytool -list -keystore keystore.jks -storepass lajvard | head -5
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon --stacktrace
+
       - uses: actions/upload-artifact@v4
         with:
           name: lajvard-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
