@@ -30,7 +30,7 @@ jobs:
             git commit -m "signing key" || true
             git push origin HEAD:main || true
           fi
-      - uses: android-actions/setup-android@v3
+    
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
